@@ -16,6 +16,9 @@
 Sizes accept bytes or units: `25GB` (10^9), `90GiB` (2^30), `500MB`, `1.5TB`. Durations: `90s`, `30m`, `8h`, `1h30m`, `2d`.
 Exit codes: see [Troubleshooting](Troubleshooting#exit-codes).
 
+One command at a time changes a catalog: a second one is refused and names the one that is running. Commands that only read
+run any time.
+
 Contents: [Indexing and planning](#indexing-and-planning) · [Making discs](#making-discs) ·
 [Existing discs](#existing-discs) · [Looking things up](#looking-things-up) · [Recovery](#recovery) ·
 [The catalog itself](#the-catalog-itself)
@@ -35,7 +38,7 @@ discloak init --key-from <disc or folder> [--recovery]
 | `--recovery-key` | also create a recovery key (shown once) |
 | `--kdf-memory`, `--kdf-passes` | Argon2id settings; by default measured so unlocking takes ~2 s (below 256 MiB: warning) |
 | `--force` | encrypt an old plaintext catalog even if it fails its own integrity check |
-| `--key-from <path>` | a new, empty catalog with the master key(s) from `discloak.key` in that folder (a disc, a catalog backup) |
+| `--key-from <path>` | a new, empty catalog with the master key(s) from `discloak.key` in that folder (a disc, a catalog backup). On a folder whose catalog has lost its `discloak.key`: puts the key back, if it is the right one, and changes nothing else ([The key file is lost](Guide-Disaster-Recovery#the-key-file-is-lost)) |
 | `--recovery` | with `--key-from`: unlock it with the recovery key instead of the password |
 
 ### scan
@@ -48,11 +51,12 @@ discloak scan [<folder>] [--name <alias>] [--threads N] [--full]
 | `<folder>` | omitted: rescan all known locations (unreachable ones are skipped) |
 | `--name <alias>` | the location's name in the catalog and on discs (default: folder name) |
 | `--threads N` | hash with N threads (default: setting `default-threads`) |
-| `--full` | hash every file again, even unchanged ones |
+| `--full` | hash every file again, even unchanged ones: also finds files [changed behind their time stamp](Guide-Maintenance#files-that-change-without-a-new-time) |
 
 Unchanged files (same size + time) are not read again; missing files are marked missing; moved files are
 recognised by hash. Ignored files are catalogued but not hashed. With compression on, also counts compressed sizes.
-A file that changes while being read is skipped (left as it was) and read again by the next scan.
+A file that changes while being read is skipped (left as it was) and read again by the next scan. Links and junctions are
+not followed; they are listed. Exit code 2: some files or folders could not be read (listed at the end).
 Ctrl+C stops cleanly (exit 130); nothing is marked missing in the interrupted location.
 
 ### compression
@@ -134,7 +138,7 @@ discloak stage <destDir> [--max-discs N] [--min-fill 0.9] [--split] [--with-cata
 
 Folder: `<destDir>\<label>\` (`<label>.s2` … for sessions) holding the packs `data\NNN\NNNNNN.pack` (64 MiB each; a
 session's packs continue the disc's numbering), `manifest.enc` (a session: `manifest.sN.enc`, only its own files),
-`packs.sha256`, `disc.json`, `discloak.key`, `README.txt`, `_program\`, optional `_catalog\`. See [Files and Formats](Files-and-Formats#a-staged--burned-disc).
+`packs.sha256`, `disc.json`, `discloak.key`, `README.txt`, `_repair\`, `_program\`, optional `_catalog\`. See [Files and Formats](Files-and-Formats#a-staged--burned-disc).
 `_program\` is the program that staged the disc: `discloak.exe` (self-contained, needs nothing installed), its source
 code and the licenses, about 40 MB - so the disc can be read with nothing else. The plan keeps room for it on every
 disc and every appended session.
@@ -202,7 +206,7 @@ for what to do, before and after `burned`.
 | `--deep` | also decrypt every pack and check every file against its hash |
 | `--packs L` | only these packs: `312`, `312,683`, `300-310`. With `--deep`, every file whose data lies wholly in them is checked against its hash; a file that reaches beyond them only has its part in them decrypted (`OK … its data in pack(s) 312 (the file spans packs 300-380: not checked against its hash)`). The disc's other files are checked as always. For checking a pack again after burning it a second time, or a pack that failed once. |
 | `--retries N` | how often a read that fails, or a pack or chunk that comes back wrong, is tried again (default 2; `0`: never). Every retry reads from the disc itself, past the Windows file cache. A read that only came right on a retry is printed as `RE-READ`: the data is intact, but it is a warning sign about the disc, the drive or its cable. |
-| `--files T` | only the packs of the files matching `T` on this disc (matched as `find` and `restore` match: part of the path, a hash prefix, or `*`). With `--deep` each matching file is checked whole against its hash - the quickest full check of particular files. With `--packs`: the packs of both. [`find`](#find) shows each copy's packs. |
+| `--files T` | only the packs of the files matching `T` on this disc (matched as `find` and `restore` match: part of the path, the first 6 or more characters of a hash, or `*`). With `--deep` each matching file is checked whole against its hash - the quickest full check of particular files. With `--packs`: the packs of both. [`find`](#find) shows each copy's packs. |
 | `--mark-burned` | if every pack, every file (`--deep`) and the disc's other files check out, mark the disc (or its staged session) as burned, as [`burned`](#burned) does, with today's date. Otherwise it says why not and leaves the disc staged. Only for a disc in an optical drive; not with `--packs` or `--files`. |
 | `--as-disc` | the folder is the disc, although its drive does not say it is an optical drive: what verify finds is recorded |
 | `--no-cache` | read every byte from the disc itself. Without it, Windows may hand over what it still keeps in memory from an earlier read of this disc (since it was inserted; ejecting the disc empties that): the disc's own data, but not proof that it reads back now. Use it to re-check a disc that has stayed in the drive. It also keeps the 100 GB read from pushing other programs' data out of memory. |
@@ -216,8 +220,12 @@ Before the packs, the disc's other files are checked, a line each:
 | `manifest.enc`, `manifest.sN.enc` | SHA-256 as the catalog has it; `--deep` also decrypts each one and compares the files it lists with the catalog |
 | `discloak.key` | readable, this catalog's, with a password envelope |
 | `README.txt` | readable |
+| `_repair\` | the manifests, `discloak.key` and `disc.json` against their repair data: whether damage in them can be rebuilt |
 | `_program\` | every file readable, the source zip opens, `discloak.exe` present (its version is shown) |
 | `_catalog\` | every file against its repair data (as `catalog backup verify` does; a damaged spot that cannot be read counts as damaged and is repairable like any other) |
+
+While it reads, other commands can change the catalog (stage the next disc, say). verify records what it found at the
+end, in the catalog as it is then; if another command is changing it at that moment, verify waits for that one.
 
 A disc staged before the catalog kept the manifests' hashes (before 2026-11-03) has none in the catalog: a plain verify then
 only reads its manifests; its first `--deep` verify that finds them intact records them.
@@ -282,7 +290,7 @@ discloak status
 ```
 
 ### find
-Where a file is backed up: part of a path, or the start of a SHA-256.
+Where a file is backed up: part of a path, or the start of a SHA-256 (6 characters or more).
 ```
 discloak find <text|hashPrefix|*>
 ```
@@ -327,14 +335,15 @@ discloak restage <label> <destDir> [--from dirA;dirB] [--allow-partial]
 | `--allow-partial` | stage even if some files cannot be rebuilt (they are dropped from the disc's record) |
 
 Same layout as before: a pack whose hash matches is copied as it is; any other is rebuilt from the source files and
-encrypted again. The disc becomes *staged* until `burned`. Ctrl+C keeps `<label>.partial` for `--from`.
+encrypted with the catalog's newest key. After a [key rotation](Guide-Security#rotating-the-master-key), packs taken over keep
+the old key, and `restage` says how many do. The disc becomes *staged* until `burned`. Ctrl+C keeps `<label>.partial` for `--from`.
 Every pack is printed when it is written, with the progress, speed and time left
 (`[DISC-0001] pack 2 of 1,485: rebuilt       0.1%    35.2 MB/s  ~46m 50s left`).
 
 ### restore
 Copy files back from mounted discs.
 ```
-discloak restore <destDir> <text|hashPrefix|*> --mount F:\;G:\ [--disc label] [--source alias] [--flat] [--overwrite]
+discloak restore <destDir> <text|hashPrefix|*> --mount F:\;G:\ [--disc label] [--source alias] [--flat] [--overwrite] [--salvage]
 ```
 | Option | |
 |---|---|
@@ -343,6 +352,7 @@ discloak restore <destDir> <text|hashPrefix|*> --mount F:\;G:\ [--disc label] [-
 | `--source alias` | only files of this location |
 | `--flat` | no alias/path folders |
 | `--overwrite` | replace existing files |
+| `--salvage` | a file that is damaged on every mounted disc: put it together from what each still has, or keep it as `<name>.damaged` with zeros where nothing could be read, and a list of those places ([Damaged files](Guide-Restoring#damaged-files)) |
 
 Only the parts of the packs a file needs are read. A file in a damaged spot is taken from another mounted disc with a
 copy, if there is one; the rest is restored anyway. Exit code 2: more discs needed (listed); 3: failures.

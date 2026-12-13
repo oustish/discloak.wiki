@@ -18,11 +18,16 @@ Full design and cryptographic details: [`discloak/ENCRYPTION.md`](https://github
   files.jsonl.enc          only a marker line that older discloak versions cannot read (see below)
   catalog.hash.json        SHA-256 of each .enc file + key id + save counter + HMAC
   mirror.json              (optional) where the catalog mirror is: {"path": "F:\\discloak-mirror"} - plain JSON
+  catalog.lock             only while a command changes the catalog: which one (see below)
   history\<time>-<command>\   previous versions (.enc files + their catalog.hash.json, never discloak.key)
 ```
 
 Do not edit these files. Use `catalog export` / `catalog import` to read or change the content as plain JSON.
-A save rewrites only the files whose content changed (a scan of one location touches only that location's files).
+A save rewrites only the files whose content changed (a scan of one location touches only that location's files): all of
+them into temp files first, written through to the disk, which then take their names, `catalog.hash.json` last.
+
+A command that changes the catalog holds `catalog.lock` open until it is done, and no other such command runs meanwhile.
+Windows removes the file when the command ends, also when it crashes; there is never one to delete by hand.
 
 Catalogs from before the split kept the whole file list in `files.jsonl.enc`; they are read as they are and split on
 the next save. From then on `files.jsonl.enc` holds a single line that is not JSON, so an **older discloak refuses the
@@ -49,6 +54,9 @@ opened. Back up the whole folder.
   data\000\000002.pack     encrypted on its own; all packs have the same size (the last one is filled up with zeros)
   ...                      1000 per folder
   _catalog\                (stage --with-catalog) a catalog backup, see below
+  _repair\                 repair data for manifest*.enc, discloak.key and disc.json (since 0.15.0; not on a disc that had no room):
+    <each>.par             Reed-Solomon repair blocks: up to a fifth of the file and its repair data may be damaged
+    <each>.repair.json     block size, per-block SHA-256 - both as in a catalog backup, see below
   _program\                the program that staged the disc (unless --without-program; discs from before 0.9.0 have none):
     discloak.exe           self-contained (Windows x64): runs with nothing installed
     discloak-<version>-source.zip   its source code: the exact tree it was built from
@@ -85,7 +93,7 @@ standard zstd stream that `zstd -d` reads.
 }
 ```
 
-`restore` and `verify` use it to recognise a disc in any drive. `keyId` names the master key the disc's packs are
+`restore` and `verify` use it to recognise a disc in any drive. `keyId` names the newest master key the disc's packs are
 encrypted with. `createdBy` is the discloak build that wrote the disc's latest session (see `discloak version`; discs staged
 before 0.6.0 have none); the catalog keeps it for every session. How many files a disc holds and how big they are is only in the catalog and in the encrypted
 manifest.

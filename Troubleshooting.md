@@ -8,7 +8,7 @@
 |---|---|
 | 0 | done |
 | 1 | error (wrong arguments, wrong password, refused, nothing to do where something was expected) |
-| 2 | partial: not everything fits (`plan`, `stage`), more discs needed (`restore`), data lost (`lost`), fewer copies than wanted (`copies list`) |
+| 2 | partial: not everything fits (`plan`, `stage`), files left out (`stage`) or not readable (`scan`), more discs needed (`restore`), data lost (`lost`), fewer copies than wanted (`copies list`) |
 | 3 | problems found: damaged or missing packs, files that do not come back intact, a damaged or missing manifest, `packs.sha256`, `disc.json`, `discloak.key` or `_catalog` file (`verify`, `restore`), files `restage` cannot rebuild, an unrecoverable backup file |
 | 4 | the catalog failed its integrity check (only `catalog …` commands run), or its [mirror](Guide-Mirror) is not connected or not in step (only read-only commands run) |
 | 130 | stopped with Ctrl+C (after cleaning up; see the command's message) |
@@ -18,6 +18,10 @@
 | Message | What to do |
 |---|---|
 | `No catalog in … Create one with: discloak init` | Wrong folder? Pass `--catalog <dir>`. Otherwise `discloak init`. |
+| `The catalog in … has lost its discloak.key` | The catalog files are there, but not the key that opens them. Do not start a new catalog there. Put the key back: from the mirror (`discloak catalog mirror restore`), or `discloak init --key-from <disc or catalog backup>`, which checks that it is the right one and changes nothing else. See [The key file is lost](Guide-Disaster-Recovery#the-key-file-is-lost). |
+| `The catalog in … is being changed by another command: 'scan' (process …)` | One command at a time changes a catalog. Wait for the one named, then run yours again. Commands that only read (`status`, `find`, `discs`, `plan`, `restore`) and `verify` run meanwhile. |
+| `The catalog in … was changed while this command ran` | Its files were replaced from outside (copied by hand, or by an older Discloak, which takes no lock). Nothing was saved over them: run the command again. |
+| `Waiting to record this in the catalog` / `NOT RECORDED in the catalog` (`verify`) | verify has read the disc, and another command is changing the catalog: it waits for it (Ctrl+C: gives up recording). Not recorded: the reason is named; run verify again. |
 | `The catalog is encrypted: set the environment variable DISCLOAK_PASSWORD, or run this in an interactive terminal.` | The command runs with redirected input (a script, a pipe). Set `DISCLOAK_PASSWORD`, `discloak unlock` first, or run it in a terminal. |
 | `The password in DISCLOAK_PASSWORD does not open the catalog …` | The variable holds an old or wrong password. |
 | `Wrong password (3 attempts).` | `discloak password check` tells when the password was set, to find the right entry; see [Forgotten password](Guide-Disaster-Recovery#forgotten-password). |
@@ -31,7 +35,11 @@
 | `No blank discs are registered.` | `discloak blanks add …` |
 | `Nothing staged: no blank disc would be full enough (see --min-fill).` | Lower or drop `--min-fill`, or wait for more data. |
 | `Nothing staged: the pending files do not fit on any registered blank disc` | A file is larger than every disc: `--split`, or larger blanks. |
+| `Nothing staged: only N empty file(s) to store here.` | Empty files alone are not worth a disc: they go onto the next one that has data. |
 | `changed since last scan - not staged. Re-run 'scan'.` | The source changed after the scan. `discloak scan`, then stage again. |
+| `its content is not what 'scan' read, although its size and time are the same` (`stage`), `WARNING: … other content than before, although their size and time did not change` (`scan`) | A program changed the file and kept its time (VeraCrypt), or it was damaged on the source drive. `scan`, then stage again. If you did not change it, compare it with the version on the disc first. See [Files that change without a new time](Guide-Maintenance#files-that-change-without-a-new-time). |
+| `… link(s) or junction(s) not followed` (`scan`) | What they point to is not backed up from here. Scan it as a location of its own, or ignore the link (`ignore add`). |
+| `the source file is right, but this version of discloak compresses it to another size` (`restage`) | Rebuild the disc with the version that wrote it (named there; it is in the disc's `_program` and on the releases page), or give a copy of the disc with `--from`. |
 | `WARNING: … folder is … more than the disc holds` | Raise the reserve (`discloak blanks reserve …`), `discard` the disc, stage again. |
 | `Folder already exists: …` | A staging folder of that label is still there. Delete or move it. |
 | `… is not burned yet. To put more on it: 'discard …' and stage again.` | `--append` works only on burned discs. |
@@ -44,10 +52,12 @@
 | `Some damage was already in what was staged …` / `… stay recorded as damaged although their packs read back as staged` (`verify`) | `--deep` found files damaged in packs that read back exactly as they were written: the damage happened while staging. Burning those packs again, or `restage --from`, brings it back. Not burned yet: `discard` and stage again. Burned: the files still on their source are pending again; `restage <label> <dir>` without `--from` rebuilds every pack from the sources. See [What verify records](Guide-Backing-Up#damaged-copies). |
 | `a folder on a fixed drive …, not a disc in an optical drive: nothing is recorded in the catalog` (`verify`) | verify was given a folder (the staging folder, a copy of a disc): it checks it, but records nothing - no damage marks, no `--mark-burned`. To check the disc, give its drive (`G:\`). If the path is the disc and its drive just does not report itself as optical, add `--as-disc`. |
 | `RE-READ  pack N, chunk C read correctly on attempt 2 …` (`verify`, `restore`) | A read failed, or brought wrong bytes, and came right when tried again from the disc itself. The data is intact. A few now and then: a marginal spot. Many: suspect the drive, its cable or its connection (other devices on the same cables, a loose plug) - try another drive or port, then verify again. |
-| `PROBLEM  manifest.enc: …` (`verify`) | The disc's manifest is damaged or differs from the catalog. The files are still restorable with this catalog; only `scandisc` (rebuilding a catalog from the disc) needs it. Rebuild the disc with `restage … --from <the disc>` to get a good one. |
+| `PROBLEM  manifest.enc: …` (`verify`) | The disc's manifest is damaged or differs from the catalog. The files are still restorable with this catalog; only `scandisc` (rebuilding a catalog from the disc) needs it, and it rebuilds the manifest from the disc's `_repair` if the `_repair` line says it can. Rebuild the disc with `restage … --from <the disc>` to get a good one. |
 | `PROBLEM  _catalog: …` (`verify`) | The catalog backup on the disc is damaged. "Repairable": `catalog backup restore` repairs it as it reads, or copy the folder and run `catalog backup verify <copy> --repair`. "Beyond repair": use the backup on another disc. |
 | `PROBLEM  packs.sha256 / disc.json / discloak.key / README.txt: …` (`verify`) | One of the disc's small files is damaged or missing. The catalog has what they hold; `restage … --from <the disc>` writes them again. Only `discloak.key` matters without the catalog: keep a disc whose `discloak.key` is intact (or the catalog backup). |
-| `DAMAGED  … on DISC-…: pack N, chunk C is damaged` (`restore`) | That file has data in a damaged spot. Mount another disc with a copy (`find` lists them); everything else is restored. |
+| `DAMAGED  … on DISC-…: pack N, chunk C is damaged` (`restore`) | That file has data in a damaged spot. Mount another disc with a copy (`find` lists them); everything else is restored. No other copy: `--salvage` keeps [what can be read](Guide-Restoring#damaged-files). |
+| `Note: no _repair folder: the disc has no room left …` (`stage`, `restage`) | The disc is full to the last bytes (one large file, a part of a split file, or a rebuilt older disc). Nothing is wrong; its manifest just has no repair data. |
+| `N of the packs taken over are encrypted with an older key` (`restage`) | Only matters if you rotated the key because the old one leaked: run `restage` without `--from`, so every pack is rebuilt with the new key. |
 | `A different folder is already catalogued as 'X'. Use --name <alias>.` | Each alias belongs to one folder; choose another name. |
 | `This folder is already catalogued as 'X'.` | Rescan without `--name`, or rename with `discloak alias rename`. |
 | `The agent did not start (see …agent.log)` | Look at the log. Commands keep working with the password; `DISCLOAK_AGENT=off` skips the agent. |
@@ -68,7 +78,8 @@ names, sizes or number of the files: they are in equal, encrypted packs, and eve
 files in the whole catalog.
 
 **What if I lose `discloak.key`?**
-It is in every catalog backup and on every encrypted disc. Restore a backup, or `init --key-from <disc>`.
+It is in every catalog backup, in the mirror and on every encrypted disc. Put it back with `init --key-from <disc or
+backup>`: see [The key file is lost](Guide-Disaster-Recovery#the-key-file-is-lost).
 
 **Is the password stored anywhere?**
 No. Only `discloak.key`, which holds the master key encrypted with a key derived from the password. With `unlock`, the
@@ -115,6 +126,11 @@ Eject and insert the disc again, or run `verify … --no-cache`, which reads eve
 **Can I use DVDs, other discs, or folders on hard disks?**
 Yes. Register blanks with their size; `verify`, `restore` and `scandisc` work on any folder laid out like a disc.
 Discs written without discloak cannot be brought into a catalog.
+
+**Can I run two commands at once?**
+One that changes the catalog and any number that only read it, yes. A second one that changes it (`scan`, `stage`,
+`burned`, `settings set` …) is refused while the first runs. `verify` reads a disc for hours without getting in the
+way of anything: you can stage the next disc meanwhile.
 
 **Can two computers share one catalog?**
 Not at the same time. Keep the catalog on one machine (or move it between machines, never using two copies in
