@@ -1,1 +1,1 @@
-Published from [`docs/`](https://github.com/oustish/discloak/tree/master/docs) of Discloak 0.15.1 (commit [1532d85](https://github.com/oustish/discloak/commit/1532d85f2938e3cbd30196a070ce566be6d7f098)). Edit the pages there: this wiki is overwritten by every publish.
+Published from [`docs/`](https://github.com/oustish/discloak/tree/master/docs) of Discloak 0.16.0 (commit [7b335d5](https://github.com/oustish/discloak/commit/7b335d58659127715e7ff36c26f6dfe25941f421)). Edit the pages there: this wiki is overwritten by every publish.
